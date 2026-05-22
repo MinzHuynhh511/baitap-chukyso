@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mô Phỏng Chữ Ký Số RSA</title>
+    <!-- Nhúng file CSS riêng biệt -->
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="container">
+    <h2>MÔ PHỎNG NGUYÊN LÝ CHỮ KÝ SỐ (RSA)</h2>
+
+    <!-- BƯỚC 1: TẠO KHÓA -->
+    <div class="section">
+        <div class="section-title">1. Khởi Tạo Cặp Khóa (Mã Hóa Bất Đối Xứng)</div>
+        <button class="btn-gen" onclick="generateKeys()">Bấm Để Tạo Cặp Khóa (Public & Private Key)</button>
+        
+        <label>Khóa bí mật (Private Key - Dùng để KÝ):</label>
+        <textarea id="privKeyDisplay" rows="3" readonly placeholder="Chưa tạo khóa..."></textarea>
+        
+        <label>Khóa công khai (Public Key - Dùng để XÁC THỰC):</label>
+        <textarea id="pubKeyDisplay" rows="3" readonly placeholder="Chưa tạo khóa..."></textarea>
+    </div>
+
+    <!-- BƯỚC 2: KÝ SỐ -->
+    <div class="section">
+        <div class="section-title">2. Thực Hiện Ký Số Văn Bản</div>
+        <label>Nhập nội dung văn bản cần ký:</label>
+        <textarea id="docText" rows="3">Hợp đồng chuyển nhượng tài sản trị giá 1 tỷ đồng.</textarea>
+        
+        <button onclick="signDocument()">Tạo Chữ Ký Số (Băm SHA-256 + Mã hóa RSA)</button>
+        
+        <label>Chữ ký số tạo ra (Dạng mã Hex):</label>
+        <textarea id="signatureDisplay" rows="2" readonly placeholder="Chưa ký..."></textarea>
+    </div>
+
+    <!-- BƯỚC 3: XÁC THỰC -->
+    <div class="section">
+        <div class="section-title">3. Kiểm Tra & Xác Thực Chữ Ký</div>
+        <label>Văn bản nhận được (Thầy có thể cố tình sửa đổi chữ ở đây để test):</label>
+        <textarea id="verifyText" rows="3">Hợp đồng chuyển nhượng tài sản trị giá 1 tỷ đồng.</textarea>
+        
+        <button class="btn-verify" onclick="verifyDocument()">Kiểm Tra Tính Toàn Vẹn</button>
+        
+        <div id="resultBox" class="result"></div>
+    </div>
+</div>
+
+<script>
+    // Biến lưu trữ đối tượng cặp khóa mã hóa và chữ ký số dạng Buffer
+    let cryptoKeyPair = null;
+    let currentSignatureBuffer = null;
+
+    // Hàm đổi dữ liệu nhị phân Buffer sang chuỗi Hex để hiển thị trực quan lên giao diện
+    function bufferToHex(buffer) {
+        return Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    // 1. Logic xử lý Sinh cặp khóa RSA
+    async function generateKeys() {
+        try {
+            cryptoKeyPair = await window.crypto.subtle.generateKey(
+                {
+                    name: "RSASSA-PKCS1-v1_5",
+                    modulusLength: 1024,
+                    publicExponent: new Uint8Array([1, 0, 1]),
+                    hash: {name: "SHA-256"},
+                },
+                true,
+                ["sign", "verify"]
+            );
+
+            const pubJwk = await window.crypto.subtle.exportKey("jwk", cryptoKeyPair.publicKey);
+            const privJwk = await window.crypto.subtle.exportKey("jwk", cryptoKeyPair.privateKey);
+
+            document.getElementById("pubKeyDisplay").value = `Mã hóa RSA (SHA-256) | Modulus (n): ${pubJwk.n.substring(0, 60)}...`;
+            document.getElementById("privKeyDisplay").value = `Mã hóa RSA (SHA-256) | Exponent (d): ${privJwk.d.substring(0, 60)}...`;
+            alert("Đã tạo cặp khóa thành công trực tiếp trên trình duyệt!");
+        } catch (e) {
+            alert("Lỗi khi tạo khóa: " + e.message);
+        }
+    }
+
+    // 2. Logic xử lý Ký số văn bản
+    async function signDocument() {
+        if (!cryptoKeyPair) {
+            alert("Vui lòng bấm nút ở Bước 1 để tạo cặp khóa trước!");
+            return;
+        }
+        const text = document.getElementById("docText").value;
+        const encoder = new TextEncoder();
+        const dataBuffer = encoder.encode(text);
+
+        // Trình duyệt tự động băm SHA-256 và mã hóa chuỗi băm bằng Private Key
+        currentSignatureBuffer = await window.crypto.subtle.sign(
+            "RSASSA-PKCS1-v1_5",
+            cryptoKeyPair.privateKey,
+            dataBuffer
+        );
+
+        document.getElementById("signatureDisplay").value = bufferToHex(currentSignatureBuffer);
+        // Tự động copy văn bản xuống vùng xác thực để người dùng tiện test nhanh
+        document.getElementById("verifyText").value = text;
+    }
+
+    // 3. Logic xử lý Xác thực tính toàn vẹn
+    async function verifyDocument() {
+        if (!cryptoKeyPair || !currentSignatureBuffer) {
+            alert("Vui lòng tạo khóa và ký văn bản trước khi xác thực!");
+            return;
+        }
+        
+        const textToVerify = document.getElementById("verifyText").value;
+        const encoder = new TextEncoder();
+        const dataBuffer = encoder.encode(textToVerify);
+        const resultBox = document.getElementById("resultBox");
+
+        try {
+            // Giải mã chữ ký bằng Public Key và so sánh chuỗi băm gốc
+            const isValid = await window.crypto.subtle.verify(
+                "RSASSA-PKCS1-v1_5",
+                cryptoKeyPair.publicKey,
+                currentSignatureBuffer,
+                dataBuffer
+            );
+
+            resultBox.style.display = "block";
+            if (isValid) {
+                resultBox.className = "result success";
+                resultBox.innerText = "✓ THÀNH CÔNG: Chữ ký hợp lệ! Văn bản nguyên vẹn 100%, không bị chỉnh sửa.";
+            } else {
+                resultBox.className = "result error";
+                resultBox.innerText = "✗ CẢNH BÁO: Chữ ký không hợp lệ! Văn bản đã bị thay đổi hoặc dùng sai khóa.";
+            }
+        } catch (e) {
+            resultBox.style.display = "block";
+            resultBox.className = "result error";
+            resultBox.innerText = "✗ LỖI: Không thể thực hiện xác thực dữ liệu.";
+        }
+    }
+</script>
+</body>
+</html>
